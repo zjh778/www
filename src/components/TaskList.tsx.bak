@@ -1,0 +1,406 @@
+import React, { useState, useEffect, useRef } from 'react';
+import styled from 'styled-components';
+import { useTheme } from '../contexts/ThemeContext';
+import { useTask } from '../contexts/TaskContext';
+import { Task } from '../types';
+import TaskItem from './TaskItem';
+import TaskForm from './TaskForm';
+import SearchBar from './SearchBar';
+import FilterSortPanel from './FilterSortPanel';
+import ImportExportPanel from './ImportExportPanel';
+
+const TaskListContainer = styled.div<{ theme: string }>`
+  background-color: ${props => props.theme === 'light' ? '#ffffff' : '#444444'};
+  border-radius: 8px;
+  padding: 1.5rem;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.1);
+  margin-bottom: 1rem;
+
+  @media (max-width: 768px) {
+    padding: 1rem;
+    border-radius: 0;
+    box-shadow: none;
+    margin-bottom: 0.5rem;
+  }
+
+  @media (max-width: 480px) {
+    padding: 0.8rem;
+  }
+`;
+
+const Header = styled.div`
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+  gap: 1rem;
+
+  @media (max-width: 768px) {
+    margin-bottom: 1rem;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  @media (max-width: 480px) {
+    margin-bottom: 0.8rem;
+  }
+`;
+
+const Title = styled.h2<{ theme: string }>`
+  margin: 0;
+  font-size: 1.5rem;
+  color: ${props => props.theme === 'light' ? '#333333' : '#ffffff'};
+
+  @media (max-width: 768px) {
+    font-size: 1.3rem;
+  }
+
+  @media (max-width: 480px) {
+    font-size: 1.2rem;
+  }
+`;
+
+const ButtonGroup = styled.div`
+  display: flex;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+
+  @media (max-width: 480px) {
+    width: 100%;
+    justify-content: space-between;
+  }
+`;
+
+const Button = styled.button<{ theme: string; variant?: 'primary' | 'secondary' }>`
+  background-color: ${props => {
+    if (props.variant === 'secondary') {
+      return props.theme === 'light' ? '#f0f0f0' : '#555555';
+    }
+    return props.theme === 'light' ? '#4285f4' : '#5a95f5';
+  }};
+  color: ${props => props.variant === 'secondary' 
+    ? (props.theme === 'light' ? '#333333' : '#ffffff')
+    : '#ffffff'
+  };
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: background-color 0.2s;
+  font-size: 0.9rem;
+
+  &:hover {
+    background-color: ${props => {
+      if (props.variant === 'secondary') {
+        return props.theme === 'light' ? '#e0e0e0' : '#666666';
+      }
+      return props.theme === 'light' ? '#3367d6' : '#4a85e5';
+    }};
+  }
+
+  @media (max-width: 480px) {
+    flex: 1;
+    padding: 0.6rem 0.8rem;
+    font-size: 0.85rem;
+    text-align: center;
+  }
+`;
+
+const EmptyState = styled.div<{ theme: string }>`
+  text-align: center;
+  padding: 2rem;
+  color: ${props => props.theme === 'light' ? '#666666' : '#aaaaaa'};
+`;
+
+const TaskCount = styled.span<{ theme: string }>`
+  color: ${props => props.theme === 'light' ? '#666666' : '#aaaaaa'};
+  font-size: 0.9rem;
+  margin-left: 1rem;
+
+  @media (max-width: 480px) {
+    display: block;
+    margin-left: 0;
+    margin-top: 0.3rem;
+    font-size: 0.8rem;
+  }
+`;
+
+const TaskList: React.FC = () => {
+  const { theme } = useTheme();
+  const { 
+    filteredTasks, 
+    addTask, 
+    filter, 
+    setFilter, 
+    clearFilter,
+    sortOption,
+    setSortOption,
+    importTasks,
+    exportTasks
+  } = useTask();
+
+  const [showTaskForm, setShowTaskForm] = useState(false);
+  const [showFilterPanel, setShowFilterPanel] = useState(false);
+  const [showImportExport, setShowImportExport] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const [draggedOverTaskId, setDraggedOverTaskId] = useState<string | null>(null);
+  const dragCounter = useRef(0);
+
+  // 键盘快捷键
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ctrl+K 打开搜索
+      if (e.ctrlKey && e.key === 'k') {
+        e.preventDefault();
+        const searchInput = document.getElementById('task-search');
+        if (searchInput) {
+          searchInput.focus();
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, []);
+
+  // 处理拖拽开始
+  const handleDragStart = (task: Task) => {
+    setIsDragging(true);
+    // 存储被拖拽任务的ID到dataTransfer中
+    if (typeof window !== 'undefined') {
+      (window as any).draggedTaskId = task.id;
+    }
+  };
+
+  // 处理拖拽结束
+  const handleDragEnd = () => {
+    setIsDragging(false);
+    setDraggedOverTaskId(null);
+    // 清除dataTransfer中的数据
+    if (typeof window !== 'undefined') {
+      (window as any).draggedTaskId = null;
+    }
+  };
+
+  // 处理任务拖拽悬停
+  const handleTaskDragOver = (e: React.DragEvent, taskId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (draggedOverTaskId !== taskId) {
+      setDraggedOverTaskId(taskId);
+    }
+  };
+
+  // 处理任务拖拽进入
+  const handleTaskDragEnter = (e: React.DragEvent, taskId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (draggedOverTaskId !== taskId) {
+      setDraggedOverTaskId(taskId);
+    }
+  };
+
+  // 处理任务拖拽离开
+  const handleTaskDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setDraggedOverTaskId(null);
+  };
+
+  // 处理任务放置
+  const handleTaskDrop = (e: React.DragEvent, targetTaskId: string) => {
+    e.preventDefault();
+    e.stopPropagation();
+
+    // 获取被拖拽任务的ID
+    const draggedTaskId = (window as any).draggedTaskId;
+
+    if (draggedTaskId && draggedTaskId !== targetTaskId) {
+      // 找到被拖拽的任务和目标任务的索引
+      const draggedTaskIndex = filteredTasks.findIndex(task => task.id === draggedTaskId);
+      const targetTaskIndex = filteredTasks.findIndex(task => task.id === targetTaskId);
+
+      if (draggedTaskIndex !== -1 && targetTaskIndex !== -1) {
+        // 创建任务数组的新副本
+        const newTasks = [...filteredTasks];
+        // 移除被拖拽的任务
+        const [draggedTask] = newTasks.splice(draggedTaskIndex, 1);
+        // 在目标位置插入被拖拽的任务
+        newTasks.splice(targetTaskIndex, 0, draggedTask);
+
+        // 更新任务顺序
+        // 这里我们需要更新原始任务列表，而不是筛选后的列表
+        const originalTasks = [...tasks];
+        const originalDraggedIndex = originalTasks.findIndex(task => task.id === draggedTaskId);
+        const originalTargetIndex = originalTasks.findIndex(task => task.id === targetTaskId);
+
+        if (originalDraggedIndex !== -1 && originalTargetIndex !== -1) {
+          const [originalDraggedTask] = originalTasks.splice(originalDraggedIndex, 1);
+          originalTasks.splice(originalTargetIndex, 0, originalDraggedTask);
+
+          // 更新任务列表
+          reorderTasks(originalTasks);
+        }
+      }
+    }
+
+    setDraggedOverTaskId(null);
+  };
+
+  // 处理文件拖拽
+  const handleDragOver = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+
+  const handleDragEnter = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounter.current++;
+    if (e.dataTransfer.items && e.dataTransfer.items.length > 0) {
+      setIsDragging(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounter.current--;
+    if (dragCounter.current === 0) {
+      setIsDragging(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragging(false);
+    dragCounter.current = 0;
+
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      const file = e.dataTransfer.files[0];
+      const reader = new FileReader();
+
+      reader.onload = (event) => {
+        try {
+          const importedTasks = JSON.parse(event.target?.result as string);
+          importTasks(importedTasks);
+        } catch (error) {
+          console.error('Error importing tasks:', error);
+          alert('导入任务失败，请确保文件格式正确');
+        }
+      };
+
+      reader.readAsText(file);
+    }
+  };
+
+  return (
+    <TaskListContainer 
+      theme={theme}
+      onDragOver={handleDragOver}
+      onDragEnter={handleDragEnter}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
+      <Header>
+        <Title>
+          任务列表
+          <TaskCount theme={theme}>
+            ({filteredTasks.length} 个任务)
+          </TaskCount>
+        </Title>
+        <ButtonGroup>
+          <Button theme={theme} onClick={() => setShowTaskForm(true)}>
+            添加任务
+          </Button>
+          <Button theme={theme} variant="secondary" onClick={() => setShowFilterPanel(!showFilterPanel)}>
+            筛选与排序
+          </Button>
+          <Button theme={theme} variant="secondary" onClick={() => setShowImportExport(!showImportExport)}>
+            导入/导出
+          </Button>
+        </ButtonGroup>
+      </Header>
+
+      <SearchBar />
+
+      {showFilterPanel && (
+        <FilterSortPanel
+          filter={filter}
+          setFilter={setFilter}
+          sortOption={sortOption}
+          setSortOption={setSortOption}
+          clearFilter={clearFilter}
+        />
+      )}
+
+      {showImportExport && (
+        <ImportExportPanel
+          exportTasks={exportTasks}
+          importTasks={importTasks}
+        />
+      )}
+
+      {isDragging && (
+        <div style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.1)',
+          zIndex: 1000,
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          pointerEvents: 'none'
+        }}>
+          <div style={{
+            padding: '2rem',
+            backgroundColor: theme === 'light' ? '#ffffff' : '#444444',
+            borderRadius: '8px',
+            boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
+            pointerEvents: 'auto'
+          }}>
+            <p>拖放文件到此处导入任务</p>
+          </div>
+        </div>
+      )}
+
+      {filteredTasks.length === 0 ? (
+        <EmptyState theme={theme}>
+          <p>没有找到任务</p>
+          <p>尝试调整筛选条件或添加新任务</p>
+        </EmptyState>
+      ) : (
+        filteredTasks.map(task => (
+          <TaskItem
+            key={task.id}
+            task={task}
+            isDraggedOver={draggedOverTaskId === task.id}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onDragOver={handleTaskDragOver}
+            onDragEnter={handleTaskDragEnter}
+            onDragLeave={handleTaskDragLeave}
+            onDrop={handleTaskDrop}
+          />
+        ))
+      )}
+
+      {showTaskForm && (
+        <TaskForm
+          onClose={() => setShowTaskForm(false)}
+          onSubmit={(taskData) => {
+            addTask(taskData);
+            setShowTaskForm(false);
+          }}
+        />
+      )}
+    </TaskListContainer>
+  );
+};
+
+export default TaskList;
